@@ -5,8 +5,8 @@ clc, clear, close all;
 
 % Inclusive UTC calendar dates; use [] to leave either end unbounded.
 % Example: startDate = datetime(2026,11,1); endDate = datetime(2026,12,7);
-startDate = datetime(2026,11,1);
-endDate = [];
+startDate = datetime(2026,10,1);
+endDate = datetime(2026,10,20);
 assert(isempty(startDate) || (isdatetime(startDate) && isscalar(startDate) && ...
     ~isnat(startDate) && isempty(startDate.TimeZone)), ...
     'startDate must be [] or a scalar, timezone-free datetime representing UTC.');
@@ -28,7 +28,8 @@ popUp = loadDailyFiles(popUpDir, 'PopUp_30minAvg_LPF_LinDet_*.mat');
 
 
 %% Gradient Richardson number
-% Ri = (g/T) * (dT_sonic/dz) / ((du/dz)^2 + (dv/dz)^2).
+% Ri = (g/theta_s) * (dtheta_s/dz) / ((du/dz)^2 + (dv/dz)^2).
+% theta_s is UTESpac's sonic potential temperature, converted to kelvin.
 % Tall Tower: three-point quadratic derivatives via diffCenterVar.
 % PopUp: two-point layer differences.
 g = 9.81;            % m/s^2
@@ -46,7 +47,7 @@ assert(height(popUpRi) > 0, 'No PopUp timestamps in the selected date range.');
 
 %% Plotting
 
-bins = linspace(-20,30,1000);
+bins = linspace(-15,30,1000);
 figure
 hold on
 ksdensity(tallTowerRi.Ri_2m,bins)
@@ -59,11 +60,12 @@ grid on
 xlabel('Ri_g')
 ylabel('Density')
 title("Tall Tower Ri_g")
+xlim([-5,15])
 
 % Time series of each derivative at the four TallTower measurement heights.
 figure
 layout = tiledlayout(3,1);
-labels = {'du/dz (s^{-1})', 'dv/dz (s^{-1})', 'dT_s/dz (K m^{-1})'};
+labels = {'du/dz (s^{-1})', 'dv/dz (s^{-1})', 'd\theta_s/dz (K m^{-1})'};
 for j = 1:3
     ax = nexttile;
     plot(ax, tallTowerGradients.Time, tallTowerGradients{:,j:3:end})
@@ -99,7 +101,67 @@ title("Pop-Up Ri_g")
 hold off
 xlim([-10,5])
 
+% Mean 24-hour cycles in 30-minute UTC bins, across the selected dates.
+% The values are grouped by timestamp, including the hour ending a period.
+[utcHour, tallTowerRiMean] = medianUtcCycle(tallTowerRi);
+[~, popUpRiMean] = medianUtcCycle(popUpRi);
+[~, tallTowerGradientMean] = medianUtcCycle(tallTowerGradients);
+[~, popUpGradientMean] = medianUtcCycle(popUpGradients);
+
+figure
+layout = tiledlayout(2,1);
+ax = nexttile;
+plot(ax, utcHour, tallTowerRiMean)
+legend(ax, '2 m', '5 m', '10 m', '17.5 m')
+ylabel(ax, 'Median Ri_g')
+title(ax, 'Tall Tower')
+grid(ax, 'on')
+xlim(ax, [0 24])
+ax = nexttile;
+plot(ax, utcHour, popUpRiMean)
+ylabel(ax, 'Mean Ri_g')
+title(ax, 'PopUp, 2–5 m')
+grid(ax, 'on')
+xlim(ax, [0 24])
+xlabel(layout, 'Hour of day (UTC)')
+title(layout, 'Mean 24-hour Richardson-number cycle')
+
+figure
+layout = tiledlayout(3,2);
+for j = 1:3
+    ax = nexttile;
+    plot(ax, utcHour, tallTowerGradientMean(:,j:3:end))
+    ylabel(ax, labels{j})
+    if j == 1
+        title(ax, 'Tall Tower')
+        legend(ax, '2 m', '5 m', '10 m', '17.5 m')
+    end
+    grid(ax, 'on')
+    xlim(ax, [0 24])
+    ax = nexttile;
+    plot(ax, utcHour, popUpGradientMean(:,j))
+    if j == 1, title(ax, 'PopUp, 2–5 m'); end
+    grid(ax, 'on')
+    xlim(ax, [0 24])
+end
+xlabel(layout, 'Hour of day (UTC)')
+title(layout, 'Mean 24-hour gradient cycles')
+
 %% Data Loader
+
+function [utcHour, meanValues] = medianUtcCycle(data)
+    time = data.Properties.RowTimes;
+    values = data{:,:};
+    bin = floor((hour(time)*60 + minute(time))/30) + 1;
+    utcHour = (0:47)'/2;
+    meanValues = nan(48, size(values,2));
+    for k = 1:48
+        inBin = bin == k;
+        localValues = values(inBin,:);
+        localValues(~isfinite(localValues)) = NaN;
+        meanValues(k,:) = median(localValues, 1, 'omitnan');
+    end
+end
 
 function selected = selectDateRange(data, startDate, endDate)
     time = data.Properties.RowTimes;
@@ -160,12 +222,17 @@ function [riTable, shearTable, gradientTable] = computeLayerRi(dailyData, height
         for h = 1:numel(heights)
             for prefix = ["Ux_", "Uy_", "T_Sonic_"]
                 k = k + 1;
-                wanted = prefix + string(heights(h));
+                if prefix == "T_Sonic_"
+                    wanted = string(heights(h)) + "m Tson_Potential_Temperature [degC]";
+                else
+                    wanted = prefix + string(heights(h));
+                end
                 names{k} = sprintf('v%d', k);
                 found = 0;
                 for f = 1:numel(allFields)
                     field = allFields{f};
                     if ~endsWith(field, 'Header'), continue; end
+                    if prefix == "T_Sonic_" && ~strcmp(field, 'derivedTHeader'), continue; end
                     dataField = extractBefore(string(field), strlength(field)-5);
                     if ~isfield(out, dataField), continue; end
                     header = string(out.(field)(1, :));
