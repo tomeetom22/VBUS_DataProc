@@ -3,10 +3,20 @@
 % data, so their original names, timestamps, and dimensions are preserved.
 clc, clear, close all;
 
+% Inclusive UTC calendar dates for all plots; [] leaves that end unbounded.
+startDate = [];
+endDate = [];
+if ~isempty(startDate), startDate = dateshift(startDate, 'start', 'day'); end
+if ~isempty(endDate), endDate = dateshift(endDate, 'start', 'day'); end
+assert(isempty(startDate) || isempty(endDate) || startDate <= endDate, ...
+    'startDate must be on or before endDate.');
+
 tallTowerDir = '/Users/tomw/Documents/VBUS/LEMSv3/Data/FleetBlock_Data/TallTower/siteTallTower/output30';
 popUpDir = '/Users/tomw/Documents/VBUS/LEMSv3/Data/FleetBlock_Data/PopUp/sitePopUp/output30';
 
-tallTower = loadDailyFiles(tallTowerDir, 'TallTowerConverted_30minAvg_LPF_LinDet_*.mat');
+tallTower = loadDailyFiles(tallTowerDir, ...
+    {'TallTower_30minAvg_LPF_LinDet_*.mat', ...
+     'TallTowerConverted_30minAvg_LPF_LinDet_*.mat'});
 popUp = loadDailyFiles(popUpDir, 'PopUp_30minAvg_LPF_LinDet_*.mat');
 
 
@@ -49,6 +59,46 @@ tallTowerL_10m = tallTowerL_10m(:);
 tallTowerL_18m = tallTowerL_18m(:);
 tallTowerTime = tallTowerTime(:);
 
+% Select timestamps after loading, including those crossing a file date.
+popUpKeep = inDateRange(popUpTime, startDate, endDate);
+popUpTime = popUpTime(popUpKeep);
+popUpL_2m = popUpL_2m(popUpKeep);
+popUpL_5m = popUpL_5m(popUpKeep);
+tallTowerKeep = inDateRange(tallTowerTime, startDate, endDate);
+tallTowerTime = tallTowerTime(tallTowerKeep);
+tallTowerL_2m = tallTowerL_2m(tallTowerKeep);
+tallTowerL_5m = tallTowerL_5m(tallTowerKeep);
+tallTowerL_10m = tallTowerL_10m(tallTowerKeep);
+tallTowerL_18m = tallTowerL_18m(tallTowerKeep);
+assert(~isempty(popUpTime) && ~isempty(tallTowerTime), ...
+    'Both sites must have timestamps in the selected date range.');
+
+%% Median 24-hour cycle of z/L in 30-minute UTC bins
+[utcHour, tallTowerMedian] = medianUtcCycle(tallTowerTime, ...
+    [tallTowerL_2m, tallTowerL_5m, ...
+     tallTowerL_10m, tallTowerL_18m]);
+[~, popUpMedian] = medianUtcCycle(popUpTime, ...
+    [popUpL_2m, popUpL_5m]);
+
+figure
+layout = tiledlayout(2,1);
+ax = nexttile;
+plot(ax, utcHour, tallTowerMedian)
+legend(ax, '2 m', '5 m', '10 m', '17.5 m')
+ylabel(ax, 'Median z/L')
+title(ax, 'Tall Tower')
+grid(ax, 'on')
+xlim(ax, [0 24])
+ax = nexttile;
+plot(ax, utcHour, popUpMedian)
+legend(ax, '2 m', '5 m')
+ylabel(ax, 'Median z/L')
+title(ax, 'PopUp')
+grid(ax, 'on')
+xlim(ax, [0 24])
+xlabel(layout, 'Hour of day (UTC)')
+title(layout, 'Median 24-hour stability cycle')
+
 % Plot PU
 bins = linspace(-10,10,500);
 [f, xi] = ksdensity(2./popUpL_2m,bins);
@@ -76,6 +126,7 @@ ksdensity(2./popUpL_2m(isDayTime),bins)
 ksdensity(2./popUpL_2m(~isDayTime),bins)
 ksdensity(5./popUpL_5m(isDayTime),bins)
 ksdensity(5./popUpL_5m(~isDayTime),bins)
+title("PopUp Day/Night")
 
 legend("2m Day", "2m Night", "5m day", "5m Night")
 
@@ -130,8 +181,8 @@ xlim([-2,2])
 %%  Compute and Print statistics
 
 % PU Stats
-fprintf("PU 2m Median: %.3e, Skew: %.3f, Kurtosis: %.3f\n", median(2./popUpL_2m,"omitnan"), skewness(2./popUpL_2m),kurtosis(2./popUpL_2m));
-fprintf("PU 5m Median: %.3e, Skew: %.3f, Kurtosis: %.3f\n\n", median(2./popUpL_5m,"omitnan"), skewness(2./popUpL_5m),kurtosis(2./popUpL_5m));
+fprintf("PU 2m Median: %.3e, Skew: %.3f, Kurtosis: %.3f, std: %.3f\n", median(2./popUpL_2m,"omitnan"), skewness(2./popUpL_2m),kurtosis(2./popUpL_2m), std(2./popUpL_2m));
+fprintf("PU 5m Median: %.3e, Skew: %.3f, Kurtosis: %.3f\n\n", median(5./popUpL_5m,"omitnan"), skewness(5./popUpL_5m),kurtosis(5./popUpL_5m));
 
 
 % TT Stats
@@ -145,23 +196,4 @@ fprintf("TT 17.5m Median: %.3e, Skew: %.3f, Kurtosis: %.3f\n\n", median(2./tallT
 
 %% Data Loader
 
-function dailyData = loadDailyFiles(folder, pattern)
-    if ~isfolder(folder)
-        error('Data folder does not exist: %s', folder);
-    end
 
-    files = dir(fullfile(folder, pattern));
-    if isempty(files)
-        error('No files matching %s found in %s', pattern, folder);
-    end
-    [~, order] = sort({files.name});
-    files = files(order);
-
-    dailyData = struct('fileName', cell(numel(files), 1), ...
-                       'data', cell(numel(files), 1));
-    for i = 1:numel(files)
-        dailyData(i).fileName = files(i).name;
-        dailyData(i).data = load(fullfile(folder, files(i).name));
-    end
-    fprintf('Loaded %d files from %s\n', numel(files), folder);
-end

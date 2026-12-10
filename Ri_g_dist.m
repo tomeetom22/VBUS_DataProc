@@ -5,7 +5,7 @@ clc, clear, close all;
 
 % Inclusive UTC calendar dates; use [] to leave either end unbounded.
 % Example: startDate = datetime(2026,11,1); endDate = datetime(2026,12,7);
-startDate = datetime(2026,10,1);
+startDate = datetime(2026,10,10);
 endDate = datetime(2026,10,20);
 assert(isempty(startDate) || (isdatetime(startDate) && isscalar(startDate) && ...
     ~isnat(startDate) && isempty(startDate.TimeZone)), ...
@@ -30,8 +30,7 @@ popUp = loadDailyFiles(popUpDir, 'PopUp_30minAvg_LPF_LinDet_*.mat');
 %% Gradient Richardson number
 % Ri = (g/theta_s) * (dtheta_s/dz) / ((du/dz)^2 + (dv/dz)^2).
 % theta_s is UTESpac's sonic potential temperature, converted to kelvin.
-% Tall Tower: three-point quadratic derivatives via diffCenterVar.
-% PopUp: two-point layer differences.
+% Both sites: two-point finite differences between adjacent heights.
 g = 9.81;            % m/s^2
 [tallTowerRi, tallTowerShear2, tallTowerGradients] = computeLayerRi(tallTower, [2 5 10 17.5], g);
 [popUpRi, popUpShear2, popUpGradients] = computeLayerRi(popUp, [2 5], g);
@@ -50,11 +49,10 @@ assert(height(popUpRi) > 0, 'No PopUp timestamps in the selected date range.');
 bins = linspace(-15,30,1000);
 figure
 hold on
-ksdensity(tallTowerRi.Ri_2m,bins)
-ksdensity(tallTowerRi.Ri_5m,bins)
-ksdensity(tallTowerRi.Ri_10m,bins)
-ksdensity(tallTowerRi.Ri_17p5m,bins)
-legend("Ri_g 2m", "Ri_g 5m", "Ri_g 10m", "Ri_g 17.5m")
+ksdensity(tallTowerRi.Ri_2_to_5,bins)
+ksdensity(tallTowerRi.Ri_5_to_10,bins)
+ksdensity(tallTowerRi.Ri_10_to_17p5,bins)
+legend("Ri_g 2–5 m", "Ri_g 5–10 m", "Ri_g 10–17.5 m")
 hold off
 grid on
 xlabel('Ri_g')
@@ -62,24 +60,24 @@ ylabel('Density')
 title("Tall Tower Ri_g")
 xlim([-5,15])
 
-% Time series of each derivative at the four TallTower measurement heights.
+% Time series of each derivative in the three TallTower layers.
 figure
-layout = tiledlayout(3,1);
-labels = {'du/dz (s^{-1})', 'dv/dz (s^{-1})', 'd\theta_s/dz (K m^{-1})'};
-for j = 1:3
+layout = tiledlayout(4,1);
+labels = {'du/dz (s^{-1})', 'dv/dz (s^{-1})', 'd\theta_s/dz (K m^{-1})', 'd|U|/dz (s^{-1})'};
+for j = 1:4
     ax = nexttile;
-    plot(ax, tallTowerGradients.Time, tallTowerGradients{:,j:3:end})
+    plot(ax, tallTowerGradients.Time, tallTowerGradients{:,j:4:end})
     ylabel(ax, labels{j})
     grid(ax, 'on')
 end
-legend(ax, '2 m', '5 m', '10 m', '17.5 m')
+legend(ax, '2–5 m', '5–10 m', '10–17.5 m')
 xlabel(layout, 'Time')
 title(layout, 'Tall Tower vertical gradients')
 
 % PopUp derivatives are two-point estimates for the 2–5 m layer.
 figure
-layout = tiledlayout(3,1);
-for j = 1:3
+layout = tiledlayout(4,1);
+for j = 1:4
     ax = nexttile;
     plot(ax, popUpGradients.Time, popUpGradients{:,j})
     ylabel(ax, labels{j})
@@ -101,7 +99,7 @@ title("Pop-Up Ri_g")
 hold off
 xlim([-10,5])
 
-% Mean 24-hour cycles in 30-minute UTC bins, across the selected dates.
+% Median 24-hour cycles in 30-minute UTC bins, across the selected dates.
 % The values are grouped by timestamp, including the hour ending a period.
 [utcHour, tallTowerRiMean] = medianUtcCycle(tallTowerRi);
 [~, popUpRiMean] = medianUtcCycle(popUpRi);
@@ -112,29 +110,37 @@ figure
 layout = tiledlayout(2,1);
 ax = nexttile;
 plot(ax, utcHour, tallTowerRiMean)
-legend(ax, '2 m', '5 m', '10 m', '17.5 m')
+hold on
+xregion(14,23.5,'FaceColor',[1 0.9 0.5],'FaceAlpha',0.3)
+xregion(0,2,'FaceColor',[1 0.9 0.5],'FaceAlpha',0.3)
+hold off
+legend(ax, '2–5 m', '5–10 m', '10–17.5 m')
 ylabel(ax, 'Median Ri_g')
 title(ax, 'Tall Tower')
 grid(ax, 'on')
-xlim(ax, [0 24])
+xlim(ax, [0 23.5])
 ax = nexttile;
 plot(ax, utcHour, popUpRiMean)
-ylabel(ax, 'Mean Ri_g')
+hold on
+xregion(14,23.5,'FaceColor',[1 0.9 0.5],'FaceAlpha',0.3)
+xregion(0,2,'FaceColor',[1 0.9 0.5],'FaceAlpha',0.3)
+hold off
+ylabel(ax, 'Median Ri_g')
 title(ax, 'PopUp, 2–5 m')
 grid(ax, 'on')
-xlim(ax, [0 24])
+xlim(ax, [0 23.5])
 xlabel(layout, 'Hour of day (UTC)')
-title(layout, 'Mean 24-hour Richardson-number cycle')
+title(layout, 'Median 24-hour Richardson-number cycle')
 
 figure
-layout = tiledlayout(3,2);
-for j = 1:3
+layout = tiledlayout(4,2);
+for j = 1:4
     ax = nexttile;
-    plot(ax, utcHour, tallTowerGradientMean(:,j:3:end))
+    plot(ax, utcHour, tallTowerGradientMean(:,j:4:end))
     ylabel(ax, labels{j})
     if j == 1
         title(ax, 'Tall Tower')
-        legend(ax, '2 m', '5 m', '10 m', '17.5 m')
+        legend(ax, '2–5 m', '5–10 m', '10–17.5 m')
     end
     grid(ax, 'on')
     xlim(ax, [0 24])
@@ -145,7 +151,7 @@ for j = 1:3
     xlim(ax, [0 24])
 end
 xlabel(layout, 'Hour of day (UTC)')
-title(layout, 'Mean 24-hour gradient cycles')
+title(layout, 'Median 24-hour gradient cycles')
 
 %% Data Loader
 
@@ -256,45 +262,32 @@ function [riTable, shearTable, gradientTable] = computeLayerRi(dailyData, height
         end
         aligned = synchronize(series{:}, 'union');
         n = height(aligned);
-        if numel(heights) == 2
-            nResults = 1;
-        else
-            nResults = numel(heights);
-        end
+        nResults = numel(heights) - 1;
         layerNames = cell(1, nResults);
         ri = nan(n, numel(layerNames));
         shear2 = ri;
-        gradients = nan(n, 3*nResults);
-        gradientNames = cell(1, 3*nResults);
-        gradientPrefixes = {'dUdz', 'dVdz', 'dTdz'};
+        gradients = nan(n, 4*nResults);
+        gradientNames = cell(1, 4*nResults);
+        gradientPrefixes = {'dUdz', 'dVdz', 'dTdz', 'dSpeedDz'};
         u = aligned{:,1:3:end};
         v = aligned{:,2:3:end};
         temperature = aligned{:,3:3:end} + 273.15;
-        if numel(heights) == 2
-            dz = heights(2) - heights(1);
-            dudz = (u(:,2) - u(:,1))/dz;
-            dvdz = (v(:,2) - v(:,1))/dz;
-            dTdz = (temperature(:,2) - temperature(:,1))/dz;
-        else
-            % Each row is a time step; columns correspond to heights.
-            dudz = diffCenterVar(heights, u);
-            dvdz = diffCenterVar(heights, v);
-            dTdz = diffCenterVar(heights, temperature);
-        end
+        % Each row is a time step; each column is an adjacent layer.
+        dz = diff(heights);
+        dudz = diff(u, 1, 2) ./ dz;
+        dvdz = diff(v, 1, 2) ./ dz;
+        dTdz = diff(temperature, 1, 2) ./ dz;
+        % Gradient of horizontal mean wind speed, not vector shear magnitude.
+        dSpeedDz = diff(hypot(u, v), 1, 2) ./ dz;
         for h = 1:numel(layerNames)
-            if numel(heights) == 2
-                tempRef = (temperature(:,1) + temperature(:,2))/2;
-                suffix = sprintf('%s_to_%s', heightLabel(heights(1)), heightLabel(heights(2)));
-            else
-                tempRef = temperature(:,h);
-                suffix = [heightLabel(heights(h)), 'm'];
-            end
+            tempRef = (temperature(:,h) + temperature(:,h+1))/2;
+            suffix = sprintf('%s_to_%s', heightLabel(heights(h)), heightLabel(heights(h+1)));
             du = dudz(:,h);
             dv = dvdz(:,h);
             dT = dTdz(:,h);
-            gradients(:,3*(h-1)+(1:3)) = [du, dv, dT];
-            for j = 1:3
-                gradientNames{3*(h-1)+j} = sprintf('%s_%s', ...
+            gradients(:,4*(h-1)+(1:4)) = [du, dv, dT, dSpeedDz(:,h)];
+            for j = 1:4
+                gradientNames{4*(h-1)+j} = sprintf('%s_%s', ...
                     gradientPrefixes{j}, suffix);
             end
             shear2(:,h) = du.^2 + dv.^2;
