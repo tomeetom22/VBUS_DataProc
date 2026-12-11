@@ -44,6 +44,26 @@ popUpGradients = selectDateRange(popUpGradients, startDate, endDate);
 assert(height(tallTowerRi) > 0, 'No TallTower timestamps in the selected date range.');
 assert(height(popUpRi) > 0, 'No PopUp timestamps in the selected date range.');
 
+% Use the direction at the lower sensor of each layer, matched by timestamp.
+tallDirection = layerDirections(tallTower, tallTowerRi.Time, [2 5 10]);
+popUpDirection = layerDirections(popUp, popUpRi.Time, 2);
+tallSector = directionMedians(tallDirection, tallTowerRi{:,:});
+popUpSector = directionMedians(popUpDirection, popUpRi{:,:});
+sectorValues = [tallSector(:); popUpSector(:); 0];
+sectorValues = sectorValues(isfinite(sectorValues));
+low = min(sectorValues); high = max(sectorValues);
+if low == high, low = low - 1; high = high + 1; end
+radialTicks = linspace(low, high, 5);
+figure
+polarLayout = tiledlayout(1,2);
+ax = polaraxes(polarLayout); ax.Layout.Tile = 1;
+plotRiPolar(ax, tallSector, radialTicks, {'2–5 m','5–10 m','10–17.5 m'});
+title(ax, 'Tall Tower')
+ax = polaraxes(polarLayout); ax.Layout.Tile = 2;
+plotRiPolar(ax, popUpSector, radialTicks, {'2–5 m'});
+title(ax, 'PopUp')
+title(polarLayout, 'Median Ri_g by wind direction (15° sectors)')
+
 %% Plotting
 
 bins = linspace(-15,30,1000);
@@ -154,6 +174,54 @@ xlabel(layout, 'Hour of day (UTC)')
 title(layout, 'Median 24-hour gradient cycles')
 
 %% Data Loader
+
+function direction = layerDirections(dailyData, targetTime, lowerHeights)
+    direction = nan(numel(targetTime), numel(lowerHeights));
+    for i = 1:numel(dailyData)
+        out = dailyData(i).data.output;
+        data = out.spdAndDir;
+        valid = isfinite(data(:,1));
+        time = datetime(data(valid,1), 'ConvertFrom', 'datenum');
+        [found, rows] = ismember(time, targetTime);
+        header = string(out.spdAndDirHeader(1,:));
+        for h = 1:numel(lowerHeights)
+            name = string(lowerHeights(h)) + "m Direction [deg]";
+            col = find(strcmpi(strtrim(header), name));
+            assert(isscalar(col), 'Missing or ambiguous direction header: %s', name);
+            values = data(valid,col);
+            direction(rows(found),h) = values(found);
+        end
+    end
+end
+
+function medians = directionMedians(direction, values)
+    medians = nan(24, size(values,2));
+    for h = 1:size(values,2)
+        valid = isfinite(direction(:,h)) & isfinite(values(:,h));
+        sector = mod(floor((mod(direction(:,h),360)+7.5)/15),24) + 1;
+        for k = 1:24
+            medians(k,h) = median(values(valid & sector == k,h), 'omitnan');
+        end
+    end
+end
+
+function plotRiPolar(ax, medians, ticks, labels)
+    angles = deg2rad((0:24)*15);
+    hold(ax, 'on')
+    for h = 1:size(medians,2)
+        polarplot(ax, angles, [medians(:,h); medians(1,h)] - ticks(1), ...
+            '-o', 'MarkerSize', 3);
+    end
+    polarplot(ax, linspace(0,2*pi,361), repmat(-ticks(1),1,361), ...
+        'k:', 'HandleVisibility', 'off');
+    ax.ThetaZeroLocation = 'top';
+    ax.ThetaDir = 'clockwise';
+    rlim(ax, [0 ticks(end)-ticks(1)]);
+    rticks(ax, ticks-ticks(1));
+    rticklabels(ax, compose('%.2g', ticks));
+    legend(ax, labels, 'Location', 'bestoutside');
+    hold(ax, 'off')
+end
 
 function [utcHour, meanValues] = medianUtcCycle(data)
     time = data.Properties.RowTimes;
